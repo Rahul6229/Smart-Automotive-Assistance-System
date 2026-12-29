@@ -139,3 +139,374 @@ Based on the sensor inputs, it controls the headlights, windshield wiper, and bu
 ---
 
 **Developed as a Final Year Major Project.**
+#include <ESP32Servo.h>
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+
+// =====================================
+// 1. LCD SETUP
+// =====================================
+
+// Common I2C address: 0x27
+// If LCD does not display, try 0x3F
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+
+// =====================================
+// 2. PIN DEFINITIONS
+// =====================================
+
+// LDR and Headlights
+const int LDR = 34;
+const int LED1 = 16;
+const int LED2 = 17;
+const int LED3 = 4;
+
+// Rain Sensor and Wiper
+const int rainSensor = 35;
+const int servoPin = 13;
+
+Servo wiperServo;
+
+int rainValue = 0;
+int wiperAngle = 0;
+int direction = 1;
+int rainDelay = 0;
+
+unsigned long previousTime = 0;
+
+// PIR and Buzzer
+const int PIR = 27;
+const int Buzzer = 25;
+
+// Ultrasonic
+const int Trig = 18;
+const int Echo = 19;
+
+long duration;
+int distance;
+
+// =====================================
+// 3. SENSOR THRESHOLDS
+// =====================================
+
+const int lightThreshold = 2000;
+const int rainLow = 1200;
+const int rainHigh = 2800;
+const int warningDistance = 50;
+
+// =====================================
+// 4. LCD SCREEN CONTROL
+// =====================================
+
+int screenNumber = 0;
+
+unsigned long previousLCDTime = 0;
+
+const unsigned long lcdInterval = 2000;
+
+// =====================================
+// 5. SETUP
+// =====================================
+
+void setup() {
+
+  Serial.begin(115200);
+
+  // LCD initialization
+  Wire.begin(21, 22);
+
+  lcd.init();
+  lcd.backlight();
+
+  lcd.setCursor(0, 0);
+  lcd.print("SMART AUTOMOTIVE");
+
+  lcd.setCursor(0, 1);
+  lcd.print("SYSTEM STARTING");
+
+  delay(2000);
+
+  // LDR and LEDs
+  pinMode(LDR, INPUT);
+
+  pinMode(LED1, OUTPUT);
+  pinMode(LED2, OUTPUT);
+  pinMode(LED3, OUTPUT);
+
+  // Rain Sensor and Servo
+  pinMode(rainSensor, INPUT);
+
+  wiperServo.setPeriodHertz(50);
+  wiperServo.attach(servoPin, 500, 2400);
+  wiperServo.write(0);
+
+  // PIR and Buzzer
+  pinMode(PIR, INPUT);
+  pinMode(Buzzer, OUTPUT);
+
+  // Ultrasonic
+  pinMode(Trig, OUTPUT);
+  pinMode(Echo, INPUT);
+
+  digitalWrite(Trig, LOW);
+
+  lcd.clear();
+
+  Serial.println("Smart Automotive Assistance System");
+  Serial.println("ESP32 Started Successfully");
+
+}
+
+// =====================================
+// 6. MAIN LOOP
+// =====================================
+
+void loop() {
+
+  // MODULE 1: AUTOMATIC HEADLIGHTS
+
+  int lightValue = analogRead(LDR);
+
+  bool headlightsON = (lightValue > lightThreshold);
+
+  digitalWrite(LED1, headlightsON ? HIGH : LOW);
+  digitalWrite(LED2, headlightsON ? HIGH : LOW);
+  digitalWrite(LED3, headlightsON ? HIGH : LOW);
+
+
+  // MODULE 2: AUTOMATIC WIPER
+
+  rainValue = analogRead(rainSensor);
+
+  if (rainValue < rainLow) {
+
+    rainDelay = 0;
+
+    wiperAngle = 0;
+    direction = 1;
+
+    wiperServo.write(0);
+
+  }
+  else if (rainValue < rainHigh) {
+
+    rainDelay = 80;
+
+  }
+  else {
+
+    rainDelay = 20;
+
+  }
+
+  if (rainDelay > 0) {
+
+    if (millis() - previousTime >=
+        (unsigned long)rainDelay) {
+
+      previousTime = millis();
+
+      wiperAngle += direction * 5;
+
+      if (wiperAngle >= 90) {
+        wiperAngle = 90;
+        direction = -1;
+      }
+
+      if (wiperAngle <= 0) {
+        wiperAngle = 0;
+        direction = 1;
+      }
+
+      wiperServo.write(wiperAngle);
+    }
+  }
+
+
+  // MODULE 3: PIR MOTION DETECTION
+
+  int motionData = digitalRead(PIR);
+
+
+  // MODULE 4: ULTRASONIC DETECTION
+
+  digitalWrite(Trig, LOW);
+  delayMicroseconds(2);
+
+  digitalWrite(Trig, HIGH);
+  delayMicroseconds(10);
+
+  digitalWrite(Trig, LOW);
+
+  duration = pulseIn(Echo, HIGH, 25000);
+
+  if (duration == 0) {
+    distance = -1;
+  }
+  else {
+    distance = duration * 0.0343 / 2;
+  }
+
+
+  // MODULE 5: BUZZER ALERT
+
+  bool buzzerON = false;
+
+  if (motionData == HIGH) {
+
+    tone(Buzzer, 1500);
+    buzzerON = true;
+
+  }
+  else if (distance > 0 && distance <= 20) {
+
+    tone(Buzzer, 2000);
+    buzzerON = true;
+
+  }
+  else if (distance > 20 &&
+           distance <= warningDistance) {
+
+    tone(Buzzer, 1500);
+    buzzerON = true;
+
+  }
+  else {
+
+    noTone(Buzzer);
+
+  }
+
+
+  // MODULE 6: LCD DISPLAY
+
+  if (millis() - previousLCDTime >= lcdInterval) {
+
+    previousLCDTime = millis();
+
+    screenNumber++;
+
+    if (screenNumber > 3) {
+      screenNumber = 0;
+    }
+
+    lcd.clear();
+
+    // SCREEN 1: HEADLIGHT
+
+    if (screenNumber == 0) {
+
+      lcd.setCursor(0, 0);
+      lcd.print("HEADLIGHT SYSTEM");
+
+      lcd.setCursor(0, 1);
+      lcd.print("LDR:");
+      lcd.print(lightValue);
+
+      lcd.print(" ");
+
+      lcd.print(headlightsON ? "ON" : "OFF");
+
+    }
+
+    // SCREEN 2: WIPER
+
+    else if (screenNumber == 1) {
+
+      lcd.setCursor(0, 0);
+      lcd.print("WIPER CONTROL");
+
+      lcd.setCursor(0, 1);
+
+      lcd.print("Rain:");
+
+      lcd.print(rainValue);
+
+      lcd.print(" ");
+
+      if (rainDelay == 0) {
+        lcd.print("OFF");
+      }
+      else if (rainDelay == 80) {
+        lcd.print("SLOW");
+      }
+      else {
+        lcd.print("FAST");
+      }
+
+    }
+
+    // SCREEN 3: PIR AND BUZZER
+
+    else if (screenNumber == 2) {
+
+      lcd.setCursor(0, 0);
+      lcd.print("PIR:");
+
+      lcd.print(motionData == HIGH ?
+                "MOTION DETECTED" : "NO MOTION");
+
+      lcd.setCursor(0, 1);
+
+      lcd.print("BUZZER:");
+
+      lcd.print(buzzerON ? "ON" : "OFF");
+
+    }
+
+    // SCREEN 4: ULTRASONIC
+
+    else if (screenNumber == 3) {
+
+      lcd.setCursor(0, 0);
+      lcd.print("OBSTACLE DIST");
+
+      lcd.setCursor(0, 1);
+
+      if (distance == -1) {
+
+        lcd.print("Out of range");
+
+      }
+      else {
+
+        lcd.print(distance);
+        lcd.print(" cm ");
+
+        if (distance <= 20) {
+          lcd.print("DANGER");
+        }
+        else if (distance <= warningDistance) {
+          lcd.print("NEAR");
+        }
+        else {
+          lcd.print("SAFE");
+        }
+
+      }
+
+    }
+
+  }
+
+
+  // MODULE 7: SERIAL MONITOR
+
+  Serial.print("LDR: ");
+  Serial.print(lightValue);
+
+  Serial.print(" | Rain: ");
+  Serial.print(rainValue);
+
+  Serial.print(" | PIR: ");
+  Serial.print(motionData);
+
+  Serial.print(" | Distance: ");
+  Serial.print(distance);
+
+  Serial.print(" | Buzzer: ");
+  Serial.println(buzzerON ? "ON" : "OFF");
+
+  delay(50);
+
+}
